@@ -510,6 +510,11 @@
     faceRow: 4,
   };
 
+  const codexAlly = {
+    ...ally,
+    frames: ally.frames.map((rows) => patch(rows, 0, ["..LL....LL..", "...G....G...", "..AAAAAAAA.."])),
+  };
+
   // Subagents: small ghosts around their agent.
   const SPIRIT_BODY = ["..WWWW..", ".WWWWWW.", "WWAWWAWW", "WWAWWAWW", "WWWWWWWW", "WwWWWWwW"];
   const spirit = {
@@ -854,7 +859,7 @@
                    flaky, spaghetti, offbyone, debt, logspam, log_line, regression, scope, monolith,
                    micro, boss_oom, boss_loop, loop_segment, boss_race, boss_fire, fire, goo, incident,
                    deploy, elite,
-                   ally, spirit, gun, bullet, missile, spark, medkit, coffee, duck, shield,
+                   ally, codexAlly, spirit, gun, bullet, missile, spark, medkit, coffee, duck, shield,
                    gem, gem_big, chest, keyboard, monitor, headphones, chair, sticker, thermos,
                    standing_desk, cactus, plaid, homelab,
                    pistol, shotgun, laser, linters, linter, mines, mine, regex, ping, cron,

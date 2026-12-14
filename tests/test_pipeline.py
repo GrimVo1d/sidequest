@@ -60,6 +60,16 @@ class PipelineTest(unittest.TestCase):
         self.assertTrue(self.arrived.wait(2))
         self.assertEqual(self.got, [payload])
 
+    def test_codex_has_its_own_socket(self):
+        self.sock = os.path.join(os.path.dirname(self.sock), "codex.sock")
+        self.emit = os.path.join(os.path.dirname(self.emit), "sidequest-codex-emit.sh")
+        shutil.copy(paths.CODEX_EMIT_SCRIPT, self.emit)
+        self.start_receiver()
+        proc, _ = self.run_hook(b'{"hook_event_name":"Stop"}')
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, b"", b""))
+        self.assertTrue(self.arrived.wait(2))
+        self.assertEqual(self.got, [{"hook_event_name": "Stop"}])
+
     def test_large_payload(self):
         self.start_receiver()
         payload = {"hook_event_name": "PostToolUse", "blob": "a" * 5_000_000}

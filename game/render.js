@@ -440,7 +440,7 @@
       const bob = walking ? 0 : (Math.sin(s.time * 3 + a.slot * 1.7) > 0.2 ? -1 : 0);
       const blink = (s.time + a.slot * 1.3) % 3.2 < 0.12;
       const face = a.stun > 0 ? "error" : a.meditate > 0 ? "sleep" : blink ? "blink" : "normal";
-      const c = sprite("ally", {frame, face, tint: a.stun > 0 ? "#6a6a80" : a.color});
+      const c = sprite(a.provider === "codex" ? "codexAlly" : "ally", {frame, face, tint: a.stun > 0 ? "#6a6a80" : a.color});
       const alpha = a.state === "leaving" ? Math.max(0, a.leave / 1.5) : 1;
       const x = px(a.x) - (c.width >> 1), y = px(a.y - 2 + bob) - (c.height >> 1);
       faded(alpha, c, x, y);

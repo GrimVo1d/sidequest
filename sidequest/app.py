@@ -16,7 +16,7 @@ import urllib.parse
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
-from . import avatar, claude_settings, i18n, paths, replay, selfcheck
+from . import avatar, claude_settings, i18n, paths, providers, replay, selfcheck
 from .core import Core
 from .db import DEFAULT_SETTINGS, Row
 from .i18n import t
@@ -39,6 +39,7 @@ class LiveSession(TypedDict):
     session: str
     project: str | None
     status: str
+    provider: str
 
 
 def _file_url(path: str) -> str:
@@ -59,7 +60,8 @@ class Bridge:
         self._queue_lock = threading.Lock()
         self._window: webview.Window | None = None
         self._wake_pending = threading.Event()
-        self._checks: list[selfcheck.Result] = []
+        self._checks: dict[str, list[selfcheck.Result]] = {name: [] for name in providers.NAMES}
+        self._check_lock = threading.Lock()
         self._first_event_seen = False
         self._player: replay.Player | None = None
         self._tainted = False  # dev panel or replay used during the current match
@@ -98,14 +100,28 @@ class Bridge:
     def status(self) -> Reply:
         core = self._core
         paused = [
-            {"session": s, "reason": reason, "project": self._project(s)}
+            {
+                "session": s,
+                "reason": reason,
+                "provider": core.provider(s),
+                "project": self._project(s),
+            }
             for s, reason in core.paused_sessions().items()
         ]
+        connected = {name: self._provider(name).connected() for name in providers.NAMES}
+        checks = [r for name in providers.NAMES if connected[name] for r in self._checks[name]]
         return {
             "dev": self._dev,
-            "connected": self._connected(),
-            "indicator": self._indicator(),
-            "checks": [r.as_dict() for r in self._checks],
+            "connected": any(connected.values()),
+            "providers": {
+                name: {
+                    "connected": connected[name],
+                    "checks": [r.as_dict() for r in self._checks[name]],
+                }
+                for name in providers.NAMES
+            },
+            "indicator": self._indicator(checks),
+            "checks": [r.as_dict() for r in checks],
             "waiting_first_event": not self._first_event_seen,
             "control": {
                 "active": core.control is not None,
@@ -120,12 +136,9 @@ class Bridge:
             "tainted": self._tainted,
         }
 
-    def _connected(self) -> bool:
-        try:
-            settings, _ = claude_settings.read_settings(self._settings_path)
-        except claude_settings.SettingsError:
-            return False
-        return bool(claude_settings.find_entries(settings))
+    def _provider(self, name: str) -> providers.Provider:
+        path = providers.codex_path(self._settings_path) if name == "codex" else self._settings_path
+        return providers.Provider(name, path)
 
     def _project(self, session: str) -> str | None:
         state = self._core.normalizer.sessions.get(session)
@@ -134,18 +147,23 @@ class Bridge:
     def _live_sessions(self) -> list[LiveSession]:
         core = self._core
         return [
-            {"session": sid, "project": state.project, "status": core.session_status(sid)}
+            {
+                "session": sid,
+                "provider": core.provider(sid),
+                "project": state.project,
+                "status": core.session_status(sid),
+            }
             for sid, state in list(core.normalizer.sessions.items())
         ]
 
-    def _indicator(self) -> str:
-        if not self._checks:
+    def _indicator(self, checks: list[selfcheck.Result]) -> str:
+        if not checks:
             return "yellow"
-        if any(not r.ok for r in self._checks):
+        if any(not r.ok for r in checks):
             return "red"
         core = self._core
         if (
-            any(r.warn for r in self._checks)
+            any(r.warn for r in checks)
             or core.control is not None
             or core.control_report
             or core.normalizer.unknown_events
@@ -154,19 +172,24 @@ class Bridge:
             return "yellow"
         return "green"
 
-    def run_check(self) -> list[selfcheck.CheckResult]:
-        store = self._core.store
-        # The script's hash is kept for the real install only; a copy is not held to it.
-        real = paths.is_claude_settings(self._settings_path)
-        expected = store.get_meta("emit_hash") if real else None
-        results = [selfcheck.check_hooks(self._settings_path, paths.EMIT_SCRIPT, expected)]
-        version_result, version = selfcheck.check_version(store.verified_version())
-        results.append(version_result)
-        if version and version != store.verified_version() and self._core.control is None:
-            self._core.start_control_session(version)
-        results.append(selfcheck.check_pipeline(paths.EMIT_SCRIPT, self._core.probe))
-        self._checks = results
-        return [r.as_dict() for r in results]
+    def _startup_checks(self) -> None:
+        for name in providers.NAMES:
+            self.run_check(name)
+
+    def run_check(self, provider: str = "claude") -> list[selfcheck.CheckResult]:
+        target = self._provider(provider)
+        with self._check_lock:
+            store = self._core.store
+            results = [target.check(store)]
+            if not target.codex:
+                version_result, version = selfcheck.check_version(store.verified_version())
+                results.append(version_result)
+                if version and version != store.verified_version() and self._core.control is None:
+                    self._core.start_control_session(version)
+            probe = self._core.codex_probe if target.codex else self._core.probe
+            results.append(selfcheck.check_pipeline(target.script, probe))
+            self._checks[provider] = results
+            return [r.as_dict() for r in results]
 
     # --- pause buttons ----------------------------------------------------------
 
@@ -181,23 +204,26 @@ class Bridge:
         if self._window is not None:
             self._window.destroy()
 
-    # --- connect to Claude Code ---------------------------------------------------
+    # --- agent connections ---------------------------------------------------
 
-    def install_preview(self) -> Reply:
-        return self._preview(lambda s: claude_settings.plan_install(s, paths.EMIT_SCRIPT))
+    def install_preview(self, provider: str = "claude") -> Reply:
+        target = self._provider(provider)
+        return self._preview(target, target.install)
 
-    def install_apply(self) -> Reply:
-        os.chmod(paths.EMIT_SCRIPT, 0o755)
-        result = self._apply(lambda s: claude_settings.plan_install(s, paths.EMIT_SCRIPT))
-        if result["ok"] and paths.is_claude_settings(self._settings_path):
-            self._core.store.set_meta("emit_hash", selfcheck.file_hash(paths.EMIT_SCRIPT))
-        return result
+    def install_apply(self, provider: str = "claude") -> Reply:
+        target = self._provider(provider)
+        os.chmod(target.script, 0o755)
+        return self._apply(target, target.install, installing=True)
 
-    def uninstall_preview(self) -> Reply:
-        return self._preview(claude_settings.plan_uninstall)
+    def uninstall_preview(self, provider: str = "claude") -> Reply:
+        target = self._provider(provider)
+        return self._preview(target, target.settings.plan_uninstall)
 
-    def uninstall_apply(self, delete_core: Any = False, delete_game: Any = False) -> Reply:
-        result = self._apply(claude_settings.plan_uninstall)
+    def uninstall_apply(
+        self, delete_core: Any = False, delete_game: Any = False, provider: str = "claude"
+    ) -> Reply:
+        target = self._provider(provider)
+        result = self._apply(target, target.settings.plan_uninstall)
         if not result["ok"]:
             return result
         if delete_core is True:
@@ -206,27 +232,29 @@ class Bridge:
             paths.delete_game_data(paths.GAME_DATA_DIR)
         return result
 
-    def _preview(self, planner: claude_settings.Planner) -> Reply:
+    def _preview(self, target: providers.Provider, planner: claude_settings.Planner) -> Reply:
         try:
-            settings, _ = claude_settings.read_settings(self._settings_path)
+            settings, _ = claude_settings.read_settings(target.path)
             _, changes = planner(settings)
-        except claude_settings.SettingsError as e:
+        except (claude_settings.SettingsError, OSError) as e:
             return {"ok": False, "error": str(e)}
         return {
             "ok": True,
-            "path": self._settings_path,
-            "script": paths.EMIT_SCRIPT,
+            "path": target.path,
+            "script": target.script,
             "changes": [{"event": e, "what": w} for e, w in changes],
         }
 
-    def _apply(self, planner: claude_settings.Planner) -> Reply:
+    def _apply(
+        self, target: providers.Provider, planner: claude_settings.Planner, installing: bool = False
+    ) -> Reply:
         try:
-            changes, backup = claude_settings.apply(
-                self._settings_path, planner, lambda _changes: True
-            )
-        except claude_settings.SettingsError as e:
+            changes, backup = claude_settings.apply(target.path, planner, lambda _changes: True)
+        except (claude_settings.SettingsError, OSError) as e:
             return {"ok": False, "error": str(e)}
-        self.run_check()
+        if installing and target.real:
+            self._core.store.set_meta(target.hash_key, selfcheck.file_hash(target.script))
+        self.run_check(target.name)
         return {"ok": True, "changed": len(changes), "backup": backup}
 
     # --- profile, stats, journal, settings ----------------------------------------
@@ -340,6 +368,7 @@ class Bridge:
         return [
             {
                 "session": r["id"],
+                "provider": r["provider"],
                 "project": r["project"],
                 "started_at": r["started_at"],
                 "duration": round(max(0.0, r["last_ts"] - r["started_at"]), 1),
@@ -606,7 +635,9 @@ def run(dev: bool = False, settings_path: str = paths.CLAUDE_SETTINGS) -> None:
         background_color="#1b1b2f",
     )
     threading.Thread(target=bridge._pusher, name="sidequest-pusher", daemon=True).start()
-    window.events.loaded += lambda: threading.Thread(target=bridge.run_check, daemon=True).start()
+    window.events.loaded += lambda: threading.Thread(
+        target=bridge._startup_checks, daemon=True
+    ).start()
 
     cleanup_lock = threading.Lock()
     cleaned: list[bool] = []

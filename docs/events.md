@@ -278,3 +278,20 @@ Conclusions for the game:
   agent's actions.
 - **There is no context fill level.** What depends on it counts the actions since the
   last compaction.
+
+## Codex CLI and desktop
+
+[Codex command hooks](https://learn.chatgpt.com/docs/hooks) use a separate local socket,
+`data/codex.sock`. The receiver determines the provider. Codex session IDs are hashed
+and prefixed with `codex:`. Old sessions default to Claude Code. Each session has its own
+ally, permission waits and silence timer. A ghost still replays just one session.
+
+- SessionStart and SessionEnd delimit a session. UserPromptSubmit starts work and Stop
+  ends a turn. Interrupt signals silence for a working ally.
+- PreModelRequest and PostModelRequest refresh activity only. No text, tokens or model
+  responses enter game events.
+- PermissionRequest marks a wait. PostToolUse maps Bash to the command classifier and
+  apply_patch to an edit with line counts. Explicit failures become tool errors.
+  Unknown tool names are replaced with a generic label.
+- SubagentStart, SubagentStop, PreCompact and PostCompact use the shared game events.
+  Hosted tools may send no hooks. The game never infers actions from elapsed time.

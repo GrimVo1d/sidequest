@@ -175,19 +175,23 @@
 
 <!-- The link to Claude Code: connection, self-check, sessions, the journal. -->
 <section id="agent" class="screen" hidden>
-  <h2>Claude Code</h2>
+  <h2 data-en="Agents">Агенты</h2>
   <div class="agent-cols">
     <div class="agent-col">
       <div class="panel">
         <h3 data-en="Connection">Подключение</h3>
         <div class="row"><button id="btn-connect">Подключить к Claude Code</button>
-          <button id="btn-check" data-en="Check">Проверить</button></div>
+          <button id="btn-check" data-en="Check Claude Code">Проверить Claude Code</button></div>
+        <div class="row"><button id="btn-connect-codex">Codex</button>
+          <button id="btn-check-codex" data-en="Check Codex">Проверить Codex</button></div>
+        <button id="btn-connect-both" data-en="Connect both">Подключить обоих</button>
+        <p class="hint" data-en="Trust the Sidequest hooks in Codex using /hooks or Settings → Hooks. Some tools do not send events.">Разрешите хуки Sidequest в Codex через /hooks или Настройки → Хуки. Некоторые инструменты не отправляют события.</p>
         <ul id="checks" class="list"></ul>
       </div>
       <div class="panel">
         <h3 data-en="Sessions">Сессии</h3>
         <ul id="sessions" class="list"></ul>
-        <p id="first-event" class="hint" data-en="Waiting for the first event from Claude Code">Ждём первое событие от Claude Code</p>
+        <p id="first-event" class="hint" data-en="Waiting for the first event from an agent">Ждём первое событие от агента</p>
       </div>
       <div class="panel">
         <h3 data-en="The agent's work">Работа агента</h3>

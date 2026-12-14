@@ -11,7 +11,7 @@ import threading
 import time
 from typing import TypedDict
 
-from . import claude_settings
+from . import claude_settings, codex_settings
 from .i18n import t
 from .normalizer import HOOK_EVENTS
 
@@ -92,6 +92,36 @@ def file_hash(path: str) -> str:
 
 
 # --- a) hooks are in place -----------------------------------------------------------
+
+
+def check_codex_hooks(settings_path: str, emit_path: str, expected_hash: str | None) -> Result:
+    name = t("Хуки Codex", "Codex hooks")
+    try:
+        settings, _ = claude_settings.read_settings(settings_path)
+        _, changes = codex_settings.plan_install(settings, emit_path)
+        if changes:
+            return Result(
+                name,
+                False,
+                t("Хуки отсутствуют или устарели", "Hooks are missing or outdated"),
+                t("Запустите install codex", "Run install codex"),
+            )
+        if not os.access(emit_path, os.X_OK) or not os.path.isfile(emit_path):
+            return Result(name, False, t("Скрипт недоступен", "Hook script is unavailable"))
+        if expected_hash and file_hash(emit_path) != expected_hash:
+            return Result(
+                name,
+                False,
+                t(
+                    "Скрипт Codex изменился после установки",
+                    "Codex hook script changed after installation",
+                ),
+            )
+    except (claude_settings.SettingsError, OSError) as error:
+        return Result(name, False, str(error))
+    return Result(
+        name, True, t("Хуки настроены. ", "Hooks configured. ") + codex_settings.trust_hint()
+    )
 
 
 def check_hooks(settings_path: str, emit_path: str, expected_hash: str | None) -> Result:
@@ -275,7 +305,7 @@ def check_pipeline(emit_path: str, probe: PipelineProbe, timeout: float = 1.0) -
             t("Конвейер", "Pipeline"),
             False,
             t(f"хук не запустился: {e}", f"the hook did not run: {e}"),
-            t("Проверьте hooks/sidequest-emit.sh", "Check hooks/sidequest-emit.sh"),
+            t(f"Проверьте {emit_path}", f"Check {emit_path}"),
         )
     elapsed_ms = (time.monotonic() - start) * 1000
     if proc.returncode != 0 or proc.stdout:
@@ -286,7 +316,7 @@ def check_pipeline(emit_path: str, probe: PipelineProbe, timeout: float = 1.0) -
                 f"хук вышел с кодом {proc.returncode} или что-то напечатал",
                 f"the hook exited with code {proc.returncode} or printed something",
             ),
-            t("Проверьте hooks/sidequest-emit.sh", "Check hooks/sidequest-emit.sh"),
+            t(f"Проверьте {emit_path}", f"Check {emit_path}"),
         )
     if not probe.wait(timeout):
         return Result(

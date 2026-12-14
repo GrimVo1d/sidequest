@@ -188,7 +188,7 @@
       }
       for (const g of list) {
         const b = el("button", null, "ghost" + (g.session === current ? " on" : ""));
-        b.appendChild(el("span", g.project || "?", "name"));
+        b.appendChild(el("span", (g.provider === "codex" ? "Codex" : "Claude Code") + " · " + (g.project || "?"), "name"));
         const best = records[g.session] ? records[g.session].best_score : null;
         b.appendChild(el("span", `${dateText(g.started_at)} · ${clock(g.duration)} · `
           + `${t("действий", "actions")} ${g.actions}`

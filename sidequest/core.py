@@ -4,12 +4,13 @@ Also owns the pause state: sessions waiting for an answer and sessions that went
 plus the "continue" / "end match" buttons.
 """
 
+import os
 import threading
 import time
 from collections.abc import Callable
 from typing import Any
 
-from . import paths, selfcheck
+from . import codex_events, paths, selfcheck
 from .db import Store
 from .normalizer import BAD_INPUT, Event, Normalizer, session_key
 from .receiver import Receiver
@@ -34,6 +35,11 @@ class Core:
         self.normalizer = Normalizer()
         self.socket_path = socket_path
         self.receiver = Receiver(socket_path, self.on_payload)
+        self.codex_receiver = Receiver(
+            os.path.join(os.path.dirname(socket_path), "codex.sock"), self.on_codex_payload
+        )
+        self.codex_probe = selfcheck.PipelineProbe()
+        self._providers: dict[str, str] = {}
         self.probe = selfcheck.PipelineProbe()
         self.clock = clock
         self.control: selfcheck.ControlSession | None = None  # while a new version is checked
@@ -54,6 +60,12 @@ class Core:
     def start(self) -> None:
         paths.ensure_data_dir()
         self.receiver.start()
+        try:
+            self.codex_receiver.start()
+        except Exception:
+            self.receiver.stop()
+            self.store.close()
+            raise
         self._ticker = threading.Thread(
             target=self._tick_loop, name="sidequest-silence", daemon=True
         )
@@ -61,6 +73,7 @@ class Core:
 
     def stop(self) -> None:
         self._stop.set()
+        self.codex_receiver.stop()
         self.receiver.stop()
         if self._ticker:
             self._ticker.join(timeout=2)
@@ -78,8 +91,21 @@ class Core:
     def on_payload(self, payload: object, ts: float) -> None:
         if self.probe.offer(payload):
             return
+        self._consume(payload, ts, "claude")
+
+    def on_codex_payload(self, raw: object, ts: float) -> None:
+        if self.codex_probe.offer(raw):
+            return
+        payload = codex_events.adapt(raw)
+        if payload is not None:
+            self._consume(payload, ts, "codex")
+
+    def provider(self, session: str) -> str:
+        return self._providers.get(session, "claude")
+
+    def _consume(self, payload: object, ts: float, provider: str) -> None:
         with self._lock:
-            if self.control is not None:
+            if provider == "claude" and self.control is not None:
                 report = self.control.observe(payload)
                 if report is not None:
                     self.control_report = report
@@ -94,7 +120,26 @@ class Core:
             else:
                 session = None
             if session is not None:
+                if (
+                    provider == "codex"
+                    and isinstance(payload, dict)
+                    and payload.get("hook_event_name")
+                    in ("SidequestHeartbeat", "SidequestInterrupt")
+                    and session not in self.normalizer.sessions
+                ):
+                    return
+                self._providers[session] = provider
                 self._last_activity[session] = ts
+                if isinstance(payload, dict) and provider == "codex":
+                    name = payload.get("hook_event_name")
+                    if name == "SidequestInterrupt":
+                        if session in self._working:
+                            self.publish(self._core_event(session, "silent"))
+                        return
+                    if name == "SidequestHeartbeat":
+                        if self._paused.get(session) == "silent":
+                            self.publish(self._core_event(session, "resumed", source="activity"))
+                        return
                 if self._paused.get(session) == "silent":
                     self.publish(self._core_event(session, "resumed", source="activity"))
             try:
@@ -102,7 +147,10 @@ class Core:
             except BAD_INPUT:
                 events = []  # one odd payload loses only its own events
             for event in events:
+                event["provider"] = provider
                 self.publish(event)
+                if event["kind"] == "session_end":
+                    self._providers.pop(event["session"], None)
 
     def publish(self, event: Event) -> None:
         """Store a game event, update pause state and hand it to the listeners."""
@@ -213,6 +261,12 @@ class Core:
         state = self.normalizer.sessions.get(session)
         if state is not None:
             project = state.project
-        event = {"ts": self.clock(), "session": session, "project": project, "kind": kind}
+        event = {
+            "ts": self.clock(),
+            "session": session,
+            "project": project,
+            "kind": kind,
+            "provider": self.provider(session),
+        }
         event.update(fields)
         return event

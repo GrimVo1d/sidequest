@@ -64,8 +64,9 @@ class Receiver:
             self._thread.join(timeout=2)
         if self._sock:
             self._sock.close()
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(self.path)
+            self._sock = None
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(self.path)
 
     def _loop(self) -> None:
         assert self._sock is not None  # start() sets it before the thread runs

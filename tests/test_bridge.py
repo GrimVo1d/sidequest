@@ -299,7 +299,8 @@ class BridgeTest(unittest.TestCase):
         core.on_payload(raw("PermissionRequest", tool_name="Write"), 3.0)
         status = bridge.status()
         self.assertEqual(
-            status["sessions"], [{"session": SID, "project": "my-app", "status": "waiting"}]
+            status["sessions"],
+            [{"session": SID, "provider": "claude", "project": "my-app", "status": "waiting"}],
         )
         self.assertEqual(status["paused"][0]["reason"], "waiting")
         self.assertEqual(bridge.live_sessions(), status["sessions"])

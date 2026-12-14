@@ -1,4 +1,4 @@
-// The page around the arena: the status bar, the Claude Code screen (connection,
+// The page around the arena: the status bar, the Agents screen (connection,
 // self-check, sessions, journal), settings, the agents' pause and the dev panel.
 // Event data is only ever shown with textContent, never as HTML.
 "use strict";
@@ -6,6 +6,8 @@
 let api = null;
 let status = null;
 let replayInfo = null;
+const agentName = (id) => id === "codex" ? "Codex" : "Claude Code";
+let checkProvider = null;
 const JOURNAL_MAX = 200;
 
 const $ = (id) => document.getElementById(id);
@@ -92,7 +94,7 @@ function addJournal(e, prepend) {
   const list = $("journal");
   const li = el("li");
   li.appendChild(el("span", time(e.ts) + " "));
-  li.appendChild(el("span", (e.project || "?") + " · ", "tag"));
+  li.appendChild(el("span", agentName(e.provider) + " · " + (e.project || "?") + " · ", "tag"));
   li.appendChild(el("span", describe(e), e.kind === "tool_error" || e.kind === "blocked" ? "bad" : ""));
   if (e.replay) li.appendChild(el("span", " ⟲", "tag"));
   if (prepend) list.insertBefore(li, list.firstChild); else list.appendChild(li);
@@ -126,33 +128,38 @@ async function refreshStatus() {
   const ind = $("btn-agent");
   ind.className = "indicator " + status.indicator;
   let text = pair(INDICATOR_TEXT, status.indicator);
-  if (!status.connected) text = t("Не подключено к Claude Code", "Not connected to Claude Code");
-  else if (status.control.active) text = t("Контрольная сессия ", "Control session ") + status.control.version;
+  const connected = Object.values(status.providers).some((p) => p.connected);
+  if (!connected) text = t("Агенты не подключены", "No agents connected");
+  else if (status.providers.claude.connected && status.control.active) text = t("Контрольная сессия ", "Control session ") + status.control.version;
   $("indicator-text").textContent = text;
-  $("btn-connect").textContent = status.connected ? t("Отключить от Claude Code", "Disconnect from Claude Code")
-                                                  : t("Подключить к Claude Code", "Connect to Claude Code");
-  // Not connected: connecting is the thing to do here, so it is the primary button.
-  $("btn-connect").classList.toggle("primary", !status.connected);
-  $("btn-agent-back").classList.toggle("primary", status.connected);
+  for (const id of ["claude", "codex"]) {
+    const control = $(id === "claude" ? "btn-connect" : "btn-connect-codex");
+    control.textContent = (status.providers[id].connected ? t("Отключить ", "Disconnect ") : t("Подключить ", "Connect "))
+      + agentName(id);
+    control.classList.toggle("primary", !status.providers[id].connected);
+  }
+  $("btn-connect-both").disabled = status.providers.claude.connected && status.providers.codex.connected;
+  $("btn-agent-back").classList.toggle("primary", connected);
   $("first-event").hidden = !status.waiting_first_event;
 
   const sessions = $("sessions");
   clear(sessions);
   for (const s of status.sessions) {
     const li = el("li");
-    li.appendChild(el("span", (s.project || "?") + " "));
+    li.appendChild(el("span", agentName(s.provider) + " · " + (s.project || "?") + " "));
     li.appendChild(el("span", pair(STATUS_TEXT, s.status), s.status === "working" ? "ok" : "tag"));
     sessions.appendChild(li);
   }
   if (!status.sessions.length) sessions.appendChild(el("li", t("нет активных", "none active"), "tag"));
 
-  renderChecks(status.checks);
+  const selected = checkProvider || (status.providers.codex.connected && !status.providers.claude.connected ? "codex" : "claude");
+  renderChecks(status.providers[selected].checks, selected);
   renderPause(status.paused);
   $("game-flag").hidden = !(status.tainted || status.replaying);
   $("dev").hidden = !status.dev;
 }
 
-function renderChecks(checks) {
+function renderChecks(checks, selected) {
   const list = $("checks");
   clear(list);
   for (const c of checks) {
@@ -163,7 +170,7 @@ function renderChecks(checks) {
     list.appendChild(li);
     if (c.fix && (!c.ok || c.warn)) list.appendChild(el("li", "→ " + c.fix, "fix"));
   }
-  if (status) {
+  if (selected === "claude") {
     const report = status.control.report;
     if (report && report.length) {
       list.appendChild(el("li", t("Контрольная сессия: есть замечания", "Control session: some remarks"), "warn"));
@@ -184,12 +191,14 @@ function renderChecks(checks) {
 let lastPauseKey = "";
 function renderPause(paused) {
   const overlay = $("agent-pause");
-  const key = JSON.stringify(paused);
+  const blocking = paused.length > 0 && !status.sessions.some((s) => s.status === "working");
+  const key = JSON.stringify([paused, blocking]);
   if (key === lastPauseKey) return;
   lastPauseKey = key;
   const wasHidden = overlay.hidden;
   overlay.hidden = paused.length === 0;
-  Sidequest.shell.setPaused(paused.length > 0, paused);
+  overlay.classList.toggle("partial", !blocking);
+  Sidequest.shell.setPaused(blocking, paused);
   // The keys follow the overlay: to its buttons while it is up, back to the game after.
   if (!paused.length) {
     if (!wasHidden && document.activeElement) document.activeElement.blur();
@@ -197,24 +206,27 @@ function renderPause(paused) {
   }
   const anyWaiting = paused.some((p) => p.reason === "waiting");
   $("agent-pause-title").textContent = anyWaiting
-    ? t("Claude ждёт ответа в терминале", "Claude is waiting for an answer in the terminal")
+    ? t("Агент ждёт ответа", "An agent is waiting for an answer")
     : t("Агент молчит — возможно, его прервали", "The agent is silent — maybe it was interrupted");
   const list = $("agent-pause-list");
   clear(list);
   for (const p of paused) {
     const li = el("li");
-    li.appendChild(el("span", `${p.project || "?"} · ${pair(STATUS_TEXT, p.reason === "waiting" ? "waiting" : "silent")}`));
+    li.appendChild(el("span", `${agentName(p.provider)} · ${p.project || "?"} · ${pair(STATUS_TEXT, p.reason === "waiting" ? "waiting" : "silent")}`));
+    li.appendChild(button(t("Продолжить", "Resume"), () => api.resume(p.session).then(refreshStatus)));
     if (p.reason === "silent") {
-      li.appendChild(button(t("Завершить матч", "End the match"), () => api.end_match(p.session).then(refreshStatus)));
+      li.appendChild(button(t("Завершить задачу", "End task"), () => api.end_match(p.session).then(refreshStatus)));
     }
     list.appendChild(li);
   }
-  if (wasHidden) $("btn-agent-resume").focus();
+  $("btn-agent-resume").hidden = !blocking || paused.length < 2;
+  if (wasHidden && blocking) list.querySelector("button")?.focus();
 }
 
-async function runCheck() {
+async function runCheck(id) {
+  checkProvider = id;
   $("indicator-text").textContent = t("Проверка…", "Checking…");
-  await api.run_check();
+  await api.run_check(id);
   await refreshStatus();
 }
 
@@ -246,44 +258,57 @@ function closeModal() {
   else if (document.activeElement) document.activeElement.blur();
 }
 
-async function connectFlow() {
-  if (status && status.connected) return disconnectFlow();
-  const p = await api.install_preview();
-  if (!p.ok) return modal(t("Не получилось", "Failed"), [el("p", p.error)], [[t("Закрыть", "Close"), closeModal]]);
-  if (!p.changes.length) {
-    return modal(t("Уже подключено", "Already connected"), [el("p", t("Все записи на месте.", "All entries are in place."))],
-                 [[t("Закрыть", "Close"), closeModal]]);
+async function connectFlow(id) {
+  if (id !== "both" && status.providers[id].connected) return disconnectFlow(id);
+  const ids = id === "both" ? ["claude", "codex"] : [id];
+  const body = [];
+  const pending = [];
+  for (const provider of ids) {
+    const p = await api.install_preview(provider);
+    if (!p.ok) return modal(t("Ошибка", "Error"), [el("p", p.error)], [[t("Закрыть", "Close"), closeModal]]);
+    if (!p.changes.length) continue;
+    pending.push(provider);
+    body.push(el("p", agentName(provider) + " · " + p.path), el("p", p.script, "tag"),
+              el("pre", p.changes.map((c) => c.event + ": " + c.what).join("\n")));
   }
-  const lines = p.changes.map((c) => `${c.event}: ${c.what}`).join("\n");
-  modal(t("Подключить к Claude Code", "Connect to Claude Code"), [
-    el("p", t(`В ${p.path} будут добавлены хуки Sidequest. Перед записью будет сделана резервная копия.`,
-              `Sidequest hooks will be added to ${p.path}. A backup is made before writing.`)),
-    el("p", t("Скрипт: ", "Script: ") + p.script, "tag"),
-    el("pre", lines),
-  ], [[t("Отмена", "Cancel"), closeModal], [t("Подключить", "Connect"), async () => {
-    const r = await api.install_apply();
-    modal(r.ok ? t("Подключено", "Connected") : t("Ошибка", "Error"), [
-      el("p", r.ok ? t("Уже открытые сессии Claude Code, возможно, нужно перезапустить.",
-                       "Claude Code sessions that are already open may need a restart.") : r.error),
-      el("p", r.backup ? t("Резервная копия: ", "Backup: ") + r.backup : "", "tag"),
-    ], [[t("Закрыть", "Close"), closeModal]]);
-    refreshStatus();
-  }, "primary"]]);
+  if (!pending.length) return modal(t("Уже подключено", "Already connected"), [],
+                                    [[t("Закрыть", "Close"), closeModal]]);
+  body.unshift(el("p", t("Перед записью существующих файлов будет создана резервная копия.",
+                          "Existing files are backed up before changes are written.")));
+  modal(t("Подключение агентов", "Connect agents"), body, [
+    [t("Отмена", "Cancel"), closeModal], [t("Подключить", "Connect"), async () => {
+      checkProvider = pending[0];
+      const results = [];
+      let ok = true;
+      for (const provider of pending) {
+        const r = await api.install_apply(provider);
+        ok = ok && r.ok;
+        const next = provider === "codex"
+          ? t("Разрешите хуки через /hooks или Настройки → Хуки.", "Trust hooks using /hooks or Settings → Hooks.")
+          : t("Перезапустите открытые сессии.", "Restart open sessions.");
+        results.push(el("p", agentName(provider) + " · " + (r.ok ? next : r.error)));
+        if (r.backup) results.push(el("p", t("Резервная копия: ", "Backup: ") + r.backup, "tag"));
+      }
+      modal(ok ? t("Хуки установлены", "Hooks installed") : t("Ошибка", "Error"), results,
+            [[t("Закрыть", "Close"), closeModal]]);
+      refreshStatus();
+    }, "primary"],
+  ]);
 }
 
-async function disconnectFlow() {
-  const p = await api.uninstall_preview();
+async function disconnectFlow(id) {
+  const p = await api.uninstall_preview(id);
   if (!p.ok) return modal(t("Не получилось", "Failed"), [el("p", p.error)], [[t("Закрыть", "Close"), closeModal]]);
   const core = el("input"); core.type = "checkbox";
   const saves = el("input"); saves.type = "checkbox";
   const coreLabel = el("label"); coreLabel.appendChild(core); coreLabel.appendChild(el("span", t(" Профиль и общая статистика", " Profile and shared stats")));
   const savesLabel = el("label"); savesLabel.appendChild(saves); savesLabel.appendChild(el("span", t(" Сохранения игры: рекорды, ачивки, персонаж", " The game's saves: records, achievements, the character")));
-  modal(t("Отключить от Claude Code", "Disconnect from Claude Code"), [
+  modal(t("Отключить ", "Disconnect ") + agentName(id), [
     el("p", t(`Из ${p.path} будут удалены только записи Sidequest (${p.changes.length}). Будет сделана резервная копия.`,
               `Only Sidequest entries (${p.changes.length}) will be removed from ${p.path}. A backup is made.`)),
     el("p", t("Заодно удалить данные:", "Also delete data:")), coreLabel, savesLabel,
   ], [[t("Отмена", "Cancel"), closeModal], [t("Отключить", "Disconnect"), async () => {
-    const r = await api.uninstall_apply(core.checked, saves.checked);
+    const r = await api.uninstall_apply(core.checked, saves.checked, id);
     modal(r.ok ? t("Отключено", "Disconnected") : t("Ошибка", "Error"),
           [el("p", r.ok ? t("Хуки Sidequest удалены.", "Sidequest hooks removed.") : r.error)],
           [[t("Закрыть", "Close"), closeModal]]);
@@ -343,7 +368,7 @@ async function settingsFlow() {
 let profile = null;
 let stopAvatar = () => {};
 
-// The name and the picture on the menu, the agent's work on the Claude Code screen.
+// The name and the picture on the menu, the agent's work on the Agents screen.
 async function loadProfile() {
   const p = profile = await api.profile();
   $("profile-name").value = p.name;
@@ -358,13 +383,13 @@ async function loadProfile() {
   for (const [k, v] of rows) { dl.appendChild(el("dt", k)); dl.appendChild(el("dd", v)); }
 }
 
-// --- the Claude Code screen: over the menu, back to it ------------------------------
+// --- the Agents screen: over the menu, back to it ------------------------------
 
 function openAgent() {
   $("menu").hidden = true;
   $("agent").hidden = false;
   loadProfile();
-  runCheck();
+  refreshStatus();
   $(status && !status.connected ? "btn-connect" : "btn-agent-back").focus({preventScroll: true});
 }
 
@@ -489,7 +514,7 @@ function bindDev() {
 for (const type of ["dragover", "drop"]) window.addEventListener(type, (e) => e.preventDefault());
 
 window.addEventListener("keydown", (e) => {
-  const overlay = [$("modal"), $("agent-pause"), $("agent")].find((x) => !x.hidden);
+  const overlay = [$("modal"), $("agent-pause"), $("agent")].find((x) => !x.hidden && !x.classList.contains("partial"));
   if (!overlay) return;
   e.stopImmediatePropagation();
   if (e.code === "Escape" && overlay === $("agent")) { closeAgent(); e.preventDefault(); return; }
@@ -508,8 +533,11 @@ Sidequest.ready().then(async () => {
   api = window.pywebview.api;
   $("btn-agent").addEventListener("click", openAgent);
   $("btn-agent-back").addEventListener("click", closeAgent);
-  $("btn-check").addEventListener("click", runCheck);
-  $("btn-connect").addEventListener("click", connectFlow);
+  $("btn-check").addEventListener("click", () => runCheck("claude"));
+  $("btn-check-codex").addEventListener("click", () => runCheck("codex"));
+  $("btn-connect").addEventListener("click", () => connectFlow("claude"));
+  $("btn-connect-codex").addEventListener("click", () => connectFlow("codex"));
+  $("btn-connect-both").addEventListener("click", () => connectFlow("both"));
   $("btn-settings").addEventListener("click", settingsFlow);
   $("btn-exit").addEventListener("click", () => api.quit());
   $("btn-agent-resume").addEventListener("click", () => api.resume(null).then(refreshStatus));

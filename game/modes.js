@@ -48,9 +48,9 @@
                         + "over; death ends the campaign. An agent that starts working joins in to help."},
     ghost: {solo: false, agents: false, wins: false, endless: false,
             name: "Призрак сессии", name_en: "Session ghost",
-            text: "Союзник — твоя прошлая сессия Claude Code: её действия повторяются, "
+            text: "Союзник — твоя прошлая сессия Claude Code или Codex: её действия повторяются, "
                   + "долгие паузы сжаты. Живые агенты в этом режиме не участвуют.",
-            text_en: "Your ally is one of your past Claude Code sessions: its actions play "
+            text_en: "Your ally is one of your past agent sessions: its actions play "
                      + "again, long pauses squeezed. Live agents stay out of this mode."},
     daily: {solo: true, agents: false, wins: true, endless: false,
             name: "Задача дня", name_en: "Daily task",

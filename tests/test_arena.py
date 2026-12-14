@@ -33,6 +33,9 @@ class ArenaTest(unittest.TestCase):
         found.update({"map " + k: v for k, v in self.result["maps"].items()})
         return found
 
+    def test_two_providers_in_one_project(self):
+        self.assertEqual(self.result["providers"], [["claude", True, 0], ["codex", False, 1]])
+
     def test_hero_faces_the_way_it_walks(self):
         self.assertEqual(self.result["facing"], [-1, -1, 1, 1])
 

@@ -75,6 +75,11 @@ class Store:
         if new and path != ":memory:":
             os.chmod(path, 0o600)
         self._db.executescript(SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(sessions)")}
+        if "provider" not in columns:
+            self._db.execute(
+                "ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT 'claude'"
+            )
         self._db.commit()
 
     def close(self) -> None:
@@ -90,9 +95,15 @@ class Store:
         with self._lock, self._db:
             if kind == "session_start" and session:
                 self._db.execute(
-                    "INSERT OR IGNORE INTO sessions (id, project, started_at, joined)"
-                    " VALUES (?, ?, ?, ?)",
-                    (session, event.get("project"), event["ts"], int(bool(event.get("joined")))),
+                    "INSERT OR IGNORE INTO sessions (id, project, started_at, joined, provider)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (
+                        session,
+                        event.get("project"),
+                        event["ts"],
+                        int(bool(event.get("joined"))),
+                        event.get("provider", "claude"),
+                    ),
                 )
             elif kind == "session_end" and session:
                 self._db.execute(
@@ -118,25 +129,25 @@ class Store:
     def sessions(self, limit: int = 50) -> list[Row]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, project, started_at, ended_at, joined FROM sessions"
+                "SELECT id, project, started_at, ended_at, joined, provider FROM sessions"
                 " ORDER BY started_at DESC LIMIT ?",
                 (limit,),
             ).fetchall()
-        keys = ("id", "project", "started_at", "ended_at", "joined")
+        keys = ("id", "project", "started_at", "ended_at", "joined", "provider")
         return [dict(zip(keys, row, strict=False)) for row in rows]
 
     def session_summaries(self, limit: int = 30, min_actions: int = 1) -> list[Row]:
         """Past sessions with how long they ran and how many actions the agent took."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT s.id, s.project, s.started_at, MAX(e.ts),"
+                "SELECT s.id, s.project, s.started_at, s.provider, MAX(e.ts),"
                 " SUM(e.kind IN ('tool', 'tool_error')) AS actions"
                 " FROM sessions s JOIN events e ON e.session = s.id"
                 " GROUP BY s.id HAVING actions >= ?"
                 " ORDER BY s.started_at DESC LIMIT ?",
                 (min_actions, limit),
             ).fetchall()
-        keys = ("id", "project", "started_at", "last_ts", "actions")
+        keys = ("id", "project", "started_at", "provider", "last_ts", "actions")
         return [dict(zip(keys, row, strict=False)) for row in rows]
 
     def recent_events(self, limit: int = 100) -> list[Row]:

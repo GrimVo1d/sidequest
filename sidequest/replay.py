@@ -49,7 +49,7 @@ def export_session(store: Store, session: str, directory: str, name: str | None 
     if not events:
         raise ValueError("в сессии нет событий")
     start = events[0]["ts"]
-    name = name or f"{events[0].get('project') or 'session'}-{session[:8]}"
+    name = name or f"{events[0].get('project') or 'session'}-{session.removeprefix('codex:')[:8]}"
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-") or "session"
     os.makedirs(directory, exist_ok=True)
     path = os.path.join(directory, name + ".jsonl")

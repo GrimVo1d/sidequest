@@ -7,6 +7,7 @@ page's JS errors.
 """
 
 import sys
+import time
 
 from webkit import run
 
@@ -34,8 +35,29 @@ def drive(c):
     )
     c.page("d.getElementById('btn-play').click()")
     c.wait(2)
-    c.send(AGENT, "session_start", joined=False)
-    c.send(AGENT, "prompt")
+
+    def hook(send, name):
+        send(
+            {"session_id": AGENT, "hook_event_name": name, "cwd": "/demo", "tool_name": "Bash"},
+            time.time(),
+        )
+        c.page("(w.__sidequestWake && w.__sidequestWake(), 1)")
+
+    # Both providers report the same project and raw ID. Only a shared wait pauses play.
+    for send in (c.core.on_payload, c.core.on_codex_payload):
+        hook(send, "UserPromptSubmit")
+    hook(c.core.on_codex_payload, "PermissionRequest")
+    c.wait(0.6)
+    out["partial"] = c.page(
+        "d.getElementById('agent-pause').classList.contains('partial') && !w.Sidequest.paused"
+    )
+    hook(c.core.on_payload, "PermissionRequest")
+    c.wait(0.6)
+    out["both_waiting"] = c.page("w.Sidequest.paused")
+    for send in (c.core.on_payload, c.core.on_codex_payload):
+        hook(send, "PostToolUse")
+    c.wait(0.6)
+    out["resumed"] = c.page("!w.Sidequest.paused")
     for f in FILES:
         c.send(AGENT, "tool", tool="Read", action="scout", ok=True, file=f)
         c.send(AGENT, "tool", tool="Edit", action="attack", ok=True, file=f, lines_added=20)
@@ -52,6 +74,7 @@ def drive(c):
     c.snapshot("3-match")
     out["hud"] = c.page("d.getElementById('top').textContent.replace(/\\s+/g, ' ').trim()")
     out["notice"] = c.page("d.getElementById('notice').textContent")
+    out["allies"] = c.page("d.getElementById('allies').textContent")
     out["overlaps"] = c.overlaps(HUD)
     out["rects"] = c.rects(HUD)
     c.page("w.focus()")

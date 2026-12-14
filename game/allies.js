@@ -31,7 +31,7 @@
       if (!a) {
         if (!create) return null;
         const slot = s.allies.length;
-        a = {session: e.session, project: e.project || "?", color: ALLY_COLORS[slot % ALLY_COLORS.length],
+        a = {session: e.session, provider: e.provider === "codex" ? "codex" : "claude", project: e.project || "?", color: ALLY_COLORS[slot % ALLY_COLORS.length],
              slot, x: s.player.x, y: s.player.y, r: B.ally.radius, state: "active", leave: 0,
              stun: 0, blocked: 0, meditate: 0, spirits: new Map(), actions: 0,
              waiting: false, waitingSince: null};

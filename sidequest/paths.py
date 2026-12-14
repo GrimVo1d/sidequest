@@ -10,22 +10,32 @@ SOCKET_PATH = os.path.join(DATA_DIR, "sidequest.sock")
 DB_PATH = os.path.join(DATA_DIR, "sidequest.db")
 # The game's own saves (records, achievements, the character): one JSON file per key.
 GAME_DATA_DIR = os.path.join(DATA_DIR, "game")
-# Copies of ~/.claude/settings.json taken before install / uninstall.
+# Copies of provider settings taken before install / uninstall.
 BACKUPS_DIR = os.path.join(DATA_DIR, "backups")
 EMIT_SCRIPT = os.path.join(PROJECT_DIR, "hooks", "sidequest-emit.sh")
+CODEX_EMIT_SCRIPT = os.path.join(PROJECT_DIR, "hooks", "sidequest-codex-emit.sh")
+CODEX_SOCKET_PATH = os.path.join(DATA_DIR, "codex.sock")
 RECORDINGS_DIR = os.path.join(PROJECT_DIR, "dev", "recordings")
 GAME_DIR = os.path.join(PROJECT_DIR, "game")
 GAME_PAGE = os.path.join(GAME_DIR, "index.html")
 # A save key is also the name of its file in data/game/, so it is never "..".
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 
-# The only file outside the project Sidequest ever touches (install / uninstall).
+# User hook files, changed only by install and uninstall.
 CLAUDE_SETTINGS = os.path.expanduser("~/.claude/settings.json")
+CODEX_HOOKS = os.path.join(
+    os.path.expanduser(os.environ.get("CODEX_HOME") or "~/.codex"), "hooks.json"
+)
 
 
 def is_claude_settings(path: str) -> bool:
     """Whether `path` is the real settings.json, not a copy given with --settings."""
     return os.path.realpath(path) == os.path.realpath(CLAUDE_SETTINGS)
+
+
+def is_codex_hooks(path: str) -> bool:
+    """Whether `path` is Codex's active user hooks file, not a test copy."""
+    return os.path.realpath(path) == os.path.realpath(CODEX_HOOKS)
 
 
 def ensure_data_dir(data_dir: str = DATA_DIR) -> None:

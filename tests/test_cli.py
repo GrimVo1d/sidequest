@@ -3,6 +3,7 @@
 import contextlib
 import io
 import os
+import sqlite3
 import unittest
 from unittest import mock
 
@@ -10,6 +11,21 @@ from sidequest import __main__ as cli
 from sidequest.db import Store
 
 from .helpers import SID, temp_dir
+
+
+class LanguageTest(unittest.TestCase):
+    def test_language_lookup_does_not_migrate_the_players_database(self):
+        path = os.path.join(temp_dir(self), "player.db")
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("INSERT INTO meta VALUES (?, ?)", ("setting.language", '"ru"'))
+            db.commit()
+        with open(path, "rb") as f:
+            before = f.read()
+        with mock.patch.object(cli.paths, "DB_PATH", path):
+            self.assertEqual(cli._stored_language(), "ru")
+        with open(path, "rb") as f:
+            self.assertEqual(before, f.read())
 
 
 class SessionsCommandTest(unittest.TestCase):
@@ -59,7 +75,7 @@ class UninstallCommandTest(unittest.TestCase):
             mock.patch.object(cli.paths, "GAME_DATA_DIR", os.path.join(data, "game")),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            cli.main(["uninstall", "--settings", settings, "--yes", "--delete-game-data"])
+            cli.main(["uninstall", "claude", "--settings", settings, "--yes", "--delete-game-data"])
         self.assertEqual(os.listdir(data), ["backups"])
 
     def test_a_linked_saves_folder_loses_only_the_link(self):
@@ -112,7 +128,7 @@ class InstallCommandTest(unittest.TestCase):
             mock.patch.object(cli.claude_settings.paths, "BACKUPS_DIR", os.path.join(root, "b")),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            self.assertEqual(cli.main(["install", "--settings", settings, "--yes"]), 0)
+            self.assertEqual(cli.main(["install", "claude", "--settings", settings, "--yes"]), 0)
         self.assertTrue(os.path.exists(settings))
 
 
@@ -135,7 +151,7 @@ class CheckCommandTest(unittest.TestCase):
             mock.patch.object(cli.paths, "CLAUDE_SETTINGS", settings if real else "/nowhere"),
             contextlib.redirect_stdout(out),
         ):
-            cli.main(["install", "--settings", settings, "--yes"])
+            cli.main(["install", "claude", "--settings", settings, "--yes"])
             store = Store(db)
             store.set_meta("emit_hash", "the hash of an older script")
             store.close()

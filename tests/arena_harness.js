@@ -147,6 +147,17 @@ for (const map of LCS_MAPS) result.maps[map.id] = play(two, 700, 9, map);
   result.pathfinding = {reached, straight: Math.hypot(1400 - 200, 300 - 600) / 40};
 }
 
+// A legacy session and a Codex session in the same project act independently.
+{
+  const game = LCS.createGame(balance, {seed: 4});
+  const claude = {session: "one", project: "same"};
+  const codex = {session: "two", project: "same", provider: "codex"};
+  for (const agent of [claude, codex]) game.agentEvent({...agent, kind: "prompt"});
+  game.agentEvent({...claude, kind: "waiting", ts: 10});
+  game.agentEvent({...codex, kind: "tool", tool: "Edit", action: "attack", ok: true});
+  result.providers = game.state.allies.map((a) => [a.provider, a.waiting, a.actions]);
+}
+
 // An agent behind a wall from the player goes round it, never through it.
 {
   const game = LCS.createGame(balance, {seed: 4, map: LCS_MAPS.find((m) => m.id === "legacy")});

@@ -523,11 +523,21 @@ class Normalizer:
             for task in (tasks if isinstance(tasks, list) else [])
             if isinstance(task, dict) and task.get("status") == "running"
         )
-        return [
+        events = []
+        # A final turn can close a permission request made by a different subagent.
+        if not background and session.waiting is not None:
+            events.append(
+                self._event(
+                    ts, sid, session, "resumed", agent=session.waiting["agent"], source="activity"
+                )
+            )
+            session.waiting = None
+        events.append(
             self._event(
                 ts, sid, session, "stop", ok=True, background=background, final=background == 0
             )
-        ]
+        )
+        return events
 
     def _on_StopFailure(
         self, ts: float, sid: str, session: _Session, payload: Payload, agent: Any

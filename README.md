@@ -1,8 +1,8 @@
 # Sidequest
 
-A pixel-art game for macOS and Linux that you play while Claude Code works. It is an arena
+A pixel-art game for macOS and Linux that you play while Claude Code or Codex works. It is an arena
 survival in the spirit of Vampire Survivors, and the ally at your side is your agent: its
-edits, commands, failing tests and commits arrive through Claude Code hooks and turn into
+edits, commands, failing tests and commits arrive through local hooks and turn into
 shots, waves, bosses and chests.
 
 ![A match: the player and the agent's robot ally fighting waves of bugs](docs/arena.png)
@@ -11,7 +11,8 @@ The game is in Russian and English and works fully offline.
 
 ## How it works
 
-Claude Code runs `hooks/sidequest-emit.sh` on each hook event. The script forwards the event
+Claude Code runs `hooks/sidequest-emit.sh` and Codex runs `hooks/sidequest-codex-emit.sh`.
+Each script forwards its events
 to a local Unix socket that exists only while the game window is open. On the way in, the
 normalizer keeps only what kind of action happened and drops everything else. Then the game
 turns the event into a mechanic:
@@ -24,7 +25,7 @@ turns the event into a mechanic:
 | Starts a subagent | a spirit: Explore slows bugs, Plan heals you |
 | Tests fail | "Red CI": bugs come faster and more often for 15 seconds; passing tests end it and give a shield |
 | Commits / pushes | a commit bomb around the ally / a chest with gear |
-| Asks you something | the game pauses and shows which project is waiting |
+| Asks you something | the game flags the project and pauses if no other ally is working |
 | Finishes the task | the ally casts its ultimate and the match ends |
 
 There are 8 weapons with evolutions, 6 classes with their own ability, 9 maps and 7 modes:
@@ -43,19 +44,20 @@ runs with a goal and a condition, from a boss rush to holding out without a sing
   font is in the project.
 - **Nothing runs in the background.** No daemons, no autostart. Close the window and the
   hooks quietly do nothing.
-- **Settings are changed only on request.** `~/.claude/settings.json` is touched only by
+- **Settings are changed only on request.** The game edits `~/.claude/settings.json` or
+  `~/.codex/hooks.json` only through
   the `install` and `uninstall` commands (or the same buttons in the game). They show the
   change and ask first, keep a backup in `data/backups/`, and touch only Sidequest's own
   entries.
 - Everything else the game writes stays in `data/` inside the project folder.
 
-The whole hook is [28 lines of shell](hooks/sidequest-emit.sh). The events and fields it
+The Claude hook is [28 lines of shell](hooks/sidequest-emit.sh). The events and fields it
 relies on are described in [docs/events.md](docs/events.md).
 
 ## Install
 
-You need Python 3.12 or newer and git (or the code as a ZIP). Claude Code is what makes the
-agent your ally, but the game plays without it too: skip the `install` line. Step by step,
+You need Python 3.12 or newer and git (or the code as a ZIP). For solo play,
+skip the optional `install` line. Step by step,
 with updating, removing and what to do when something goes wrong:
 [docs/install.md](docs/install.md).
 
@@ -66,7 +68,7 @@ or with `brew install python`.
 git clone https://github.com/GrimVo1d/sidequest.git && cd sidequest
 python3 -m venv .venv
 python3 dev/vendor_wheel.py && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m sidequest install   # connect the hooks to Claude Code
+.venv/bin/python -m sidequest install codex   # or claude or both
 .venv/bin/python -m sidequest           # open the game
 ```
 
@@ -79,18 +81,18 @@ sudo apt install python3-venv python3-gi gir1.2-webkit2-4.1 netcat-openbsd
 git clone https://github.com/GrimVo1d/sidequest.git && cd sidequest
 python3 -m venv --system-site-packages .venv
 python3 dev/vendor_wheel.py && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m sidequest install
+.venv/bin/python -m sidequest install codex   # or claude or both
 .venv/bin/python -m sidequest
 ```
 
-Restart any open Claude Code sessions so they pick up the hooks, then work as usual.
-The game's "Claude Code" screen has a self-check that shows whether the hooks are in place
-and events get through.
+In Codex, review and trust the Sidequest hooks with `/hooks` in the CLI or **Settings → Hooks**
+in the desktop app. Restart any open Claude Code sessions. The **Agents** screen lets you
+connect, check and disconnect each agent. Both can join one match as separate allies.
 
-To disconnect: `.venv/bin/python -m sidequest uninstall`. It removes only Sidequest's
-entries and also keeps a backup.
+To disconnect, run `.venv/bin/python -m sidequest uninstall codex`, replacing `codex`
+with `claude` or `both` as needed. Existing files are backed up before changes.
 
-Other commands: `check` (the self-check in the terminal), `sessions` (recent sessions).
+Other commands: `check codex`, `check claude`, `check both` (the self-check in the terminal), `sessions` (recent sessions).
 
 ## Development
 

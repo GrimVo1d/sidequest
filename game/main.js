@@ -320,7 +320,7 @@
     try { live = await Sidequest.live(); } catch (e) { live = []; }
     for (const x of live) {
       if (x.status === "idle" || !game || game.state.over) continue;
-      game.agentEvent({kind: "session_start", session: x.session, project: x.project, joined: true,
+      game.agentEvent({kind: "session_start", session: x.session, project: x.project, provider: x.provider, joined: true,
                        ts: Date.now() / 1000});
     }
   }
@@ -579,7 +579,7 @@
       const sw = el("span", null, "swatch");
       sw.style.backgroundColor = a.color;
       li.appendChild(sw);
-      li.appendChild(el("span", a.project, "project"));
+      li.appendChild(el("span", (a.provider === "codex" ? "Codex" : "Claude Code") + " · " + a.project, "project"));
       li.appendChild(el("span", ALLY_STATE(a), "state"));
       list.appendChild(li);
     }
@@ -594,7 +594,7 @@
     } else if (!s.everAlly && s.mode === "ghost") {
       message = t("Призрак сессии вот-вот появится", "The session ghost is about to appear");
     } else if (!s.everAlly && s.mode === "agent") {
-      message = t("Ждём агента: дай Claude Code задачу", "Waiting for an agent: give Claude Code a task");
+      message = t("Ждём агента: дай агенту задачу", "Waiting for an agent: give your agent a task");
     }
     notice.textContent = message;
     notice.hidden = !message;

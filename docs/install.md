@@ -1,17 +1,17 @@
 # Installing Sidequest
 
-Step by step, on macOS and Linux. Claude Code is optional: the game plays on its own too,
-see [Playing without Claude Code](#playing-without-claude-code).
+Step by step, on macOS and Linux. Agents are optional: the game plays on its own too,
+see [Playing without agents](#playing-without-agents).
 
 ## What you need
 
 - macOS, or Linux with a desktop (checked by hand on Debian 13).
 - Python 3.12 or newer.
 - git, or a browser to download the code as a ZIP.
-- Claude Code, if the agent is to be your ally in the game.
+- Claude Code or Codex, if the agent is to be your ally in the game.
 
 Nothing is installed system-wide apart from what step 1 asks for: the game and everything
-it needs live in its own folder, and so does everything it writes (`data/`).
+it needs live in its own folder, with saves in `data/`. Step 5 edits the selected agent’s hooks.
 
 ## 1. Python
 
@@ -76,30 +76,28 @@ python3 dev/vendor_wheel.py
 
 The window opens on the menu. The language and the interface size are in the settings.
 
-## 5. Connect Claude Code
+## 5. Connect agents
 
-This is the step that makes your agent the ally. It adds Sidequest's hooks to
-`~/.claude/settings.json`: you see the change first and confirm it, a backup goes to
-`data/backups/`, and nobody else's entries are touched.
-
-```sh
-.venv/bin/python -m sidequest install
-```
-
-Or, in the game: the **Claude Code** screen, **Connect to Claude Code**.
-
-Then restart the Claude Code sessions that are already open, so they pick up the hooks, and
-work as usual. To make sure events get through, press **Check** on the **Claude Code**
-screen, or in the terminal:
+Use **Agents** in the game or choose one command. Each file gets its own preview
+and confirmation. Sidequest saves existing files in `data/backups/` before editing
+its entries. Claude Code uses `~/.claude/settings.json`. Codex uses
+`$CODEX_HOME/hooks.json`, normally `~/.codex/hooks.json`.
 
 ```sh
-.venv/bin/python -m sidequest check
+.venv/bin/python -m sidequest install codex
+.venv/bin/python -m sidequest install claude
+.venv/bin/python -m sidequest install both
 ```
 
-The hooks only watch: they never block the agent and add nothing to its context. When the
-game window is closed they quietly do nothing.
+For Codex, review and trust Sidequest's commands in `/hooks` in the CLI or **Settings → Hooks**
+in the desktop app. Restart existing Claude Code sessions. Start a task with the game open
+and look for its project in **Agents**. Only observed events count. Some tools may send none.
 
-## Playing without Claude Code
+Use `.venv/bin/python -m sidequest check codex` (or `claude` or `both`) to check configuration
+and local delivery. A successful test cannot confirm trust inside Codex. Closing the window
+stops both receivers.
+
+## Playing without agents
 
 Skip step 5. Steps 1–4 are the whole install, and nothing outside the game's folder
 changes.
@@ -112,10 +110,10 @@ What you can play:
 
 Two modes need an agent: **With an agent** (the allies are your live agents) and
 **Session ghost** (the ally replays one of your past sessions; without them the list is
-empty). The **Claude Code** screen will say that Sidequest is not connected; that is
+empty). The **Agents** screen will say that Sidequest is not connected; that is
 expected.
 
-If you get Claude Code later, do step 5 then; your records and progress stay.
+If you get an agent later, do step 5 then; your records and progress stay.
 
 ## Updating
 
@@ -132,12 +130,12 @@ download the new one and copy your `data/` folder into it to keep your progress.
 ## Removing
 
 ```sh
-.venv/bin/python -m sidequest uninstall
+.venv/bin/python -m sidequest uninstall both
 ```
 
-It takes only Sidequest's entries out of `~/.claude/settings.json`, again with a backup, or
-use **Disconnect from Claude Code** in the game. Then delete the folder: the game keeps
-nothing anywhere else.
+Use `claude` or `codex` instead of `both` to disconnect one provider. The **Agents**
+screen offers the same choice. This removes only Sidequest hooks and keeps a backup.
+Delete the project folder only if you also want to remove your local saves and backups.
 
 ## If something goes wrong
 

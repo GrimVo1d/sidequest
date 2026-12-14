@@ -100,3 +100,6 @@ button.small { padding: 1px 8px; font-size: 11px; box-shadow: none; }
 /* The dev panel keeps the plain look: its buttons are clicked, not walked with the keys. */
 #dev button:focus { background: var(--btn) !important; color: var(--text) !important;
   border-color: var(--edge); outline: none; }
+
+#agent-pause.partial { inset: auto 8px 8px auto; height: auto; width: auto; max-width: min(420px, 85vw); background: transparent; }
+#agent-pause.partial .banner { padding: 6px; font-size: 11px; }

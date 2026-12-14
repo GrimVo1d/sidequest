@@ -1,10 +1,14 @@
 """Command line: python -m sidequest <command>."""
 
 import argparse
+import json
 import os
+import sqlite3
 import sys
+from contextlib import closing
+from pathlib import Path
 
-from . import claude_settings, i18n, paths, replay, selfcheck
+from . import claude_settings, codex_settings, i18n, paths, providers, replay, selfcheck
 from .db import Store
 from .i18n import t
 from .receiver import MAX_SOCKET_PATH, AlreadyRunningError, Receiver, SocketPathTooLongError
@@ -20,17 +24,16 @@ def _ask(question: str, assume_yes: bool) -> bool:
 
 
 def _stored_language() -> str:
-    # Read only: the CLI must not create the database just to learn the language.
-    if not os.path.exists(paths.DB_PATH):
-        return "en"
+    # Even reading a preference via Store would migrate the player's database.
+    uri = Path(paths.DB_PATH).resolve().as_uri() + "?mode=ro"
     try:
-        store = Store(paths.DB_PATH)
-        try:
-            language: str = store.get_setting("language")
-            return language
-        finally:
-            store.close()
-    except Exception:
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            row = db.execute(
+                "SELECT value FROM meta WHERE key = ?", ("setting.language",)
+            ).fetchone()
+            language = json.loads(row[0]) if row else None
+            return language if isinstance(language, str) else "en"
+    except (sqlite3.Error, ValueError, TypeError):
         return "en"
 
 
@@ -40,7 +43,8 @@ def _open_store() -> Store:
 
 
 def cmd_install(args: argparse.Namespace) -> int:
-    emit = paths.EMIT_SCRIPT
+    target: providers.Provider = args.target
+    emit = target.script
     os.chmod(emit, 0o755)
 
     def confirm(changes: list[claude_settings.Change]) -> bool:
@@ -55,13 +59,13 @@ def cmd_install(args: argparse.Namespace) -> int:
             print(f"  {event}: {what}")
         return _ask(t("Продолжить?", "Continue?"), args.yes)
 
-    changes, backup = claude_settings.apply(
-        args.settings, lambda s: claude_settings.plan_install(s, emit), confirm
-    )
-    if paths.is_claude_settings(args.settings):  # a copy says nothing about the real install
+    changes, backup = claude_settings.apply(args.settings, target.install, confirm)
+    if target.real:  # a copy says nothing about the real install
         store = _open_store()
-        store.set_meta("emit_hash", selfcheck.file_hash(emit))
+        store.set_meta(target.hash_key, selfcheck.file_hash(emit))
         store.close()
+    if target.codex:
+        print(codex_settings.trust_hint())
     if not changes:
         print(
             t(
@@ -72,6 +76,8 @@ def cmd_install(args: argparse.Namespace) -> int:
         return 0
     if backup:
         print(t(f"Резервная копия: {backup}", f"Backup: {backup}"))
+    if target.codex:
+        return 0
     print(
         t(
             "Готово. Уже открытые сессии Claude Code, возможно, нужно перезапустить.",
@@ -93,15 +99,17 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
             print(f"  {event}")
         return _ask(t("Продолжить?", "Continue?"), args.yes)
 
-    changes, backup = claude_settings.apply(args.settings, claude_settings.plan_uninstall, confirm)
+    changes, backup = claude_settings.apply(
+        args.settings, args.target.settings.plan_uninstall, confirm
+    )
     if not changes:
-        print(t("Записей Sidequest в settings.json нет.", "No Sidequest entries in settings.json."))
+        print(t("Записей Sidequest нет.", "No Sidequest entries."))
     else:
         if backup:
             print(t(f"Резервная копия: {backup}", f"Backup: {backup}"))
-        print(
-            t("Sidequest отключён от Claude Code.", "Sidequest is disconnected from Claude Code.")
-        )
+        print(t("Sidequest отключён.", "Sidequest is disconnected."))
+    if not args.last:
+        return 0
     if args.delete_core_data and _ask(
         t("Удалить профиль и общую статистику?", "Delete the profile and the shared stats?"),
         args.yes,
@@ -139,16 +147,18 @@ def _path_too_long_message() -> str:
 
 def cmd_check(args: argparse.Namespace) -> int:
     store = _open_store()
-    # The script's hash is kept for the real install only; a copy is not held to it.
-    real = paths.is_claude_settings(args.settings)
-    expected = store.get_meta("emit_hash") if real else None
-    results = [selfcheck.check_hooks(args.settings, paths.EMIT_SCRIPT, expected)]
-    version_result, _ = selfcheck.check_version(store.verified_version())
-    results.append(version_result)
+    target: providers.Provider = args.target
+    results = [target.check(store)]
+    if not target.codex:
+        version_result, _ = selfcheck.check_version(store.verified_version())
+        results.append(version_result)
     store.close()
     # Pipeline: only possible here when the app is not running (it owns the socket).
     probe = selfcheck.PipelineProbe()
-    receiver = Receiver(paths.SOCKET_PATH, lambda payload, ts: probe.offer(payload))
+    receiver = Receiver(
+        paths.CODEX_SOCKET_PATH if target.codex else paths.SOCKET_PATH,
+        lambda payload, ts: probe.offer(payload),
+    )
     try:
         receiver.start()
     except AlreadyRunningError:
@@ -167,7 +177,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         results.append(selfcheck.Result(t("Конвейер", "Pipeline"), False, _path_too_long_message()))
     else:
         try:
-            results.append(selfcheck.check_pipeline(paths.EMIT_SCRIPT, probe))
+            results.append(selfcheck.check_pipeline(target.script, probe))
         finally:
             receiver.stop()
     for result in results:
@@ -211,7 +221,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     from . import app
 
     try:
-        app.run(dev=args.dev, settings_path=args.settings)
+        app.run(dev=args.dev, settings_path=args.settings or paths.CLAUDE_SETTINGS)
     except AlreadyRunningError:
         print(t("Sidequest уже запущен.", "Sidequest is already running."), file=sys.stderr)
         return 1
@@ -230,54 +240,51 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--settings",
-        default=paths.CLAUDE_SETTINGS,
-        help=t("путь к settings.json Claude Code", "path to Claude Code settings.json"),
+        help=t("путь к файлу настроек", "path to agent settings"),
     )
     parser.set_defaults(func=cmd_run)
     sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("run", help=t("открыть окно (по умолчанию)", "open the window (default)"))
     p.add_argument("--dev", action="store_true", help=t("панель разработчика", "developer panel"))
-    p.add_argument("--settings", default=paths.CLAUDE_SETTINGS)
+    p.add_argument("--settings", default=argparse.SUPPRESS)
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser(
-        "install", help=t("подключить хуки к Claude Code", "connect the hooks to Claude Code")
-    )
-    p.add_argument(
-        "--settings",
-        default=paths.CLAUDE_SETTINGS,
-        help=t(
-            "путь к settings.json (для тестов — временная копия)",
-            "path to settings.json (a temporary copy for tests)",
-        ),
-    )
-    p.add_argument(
-        "--yes", action="store_true", help=t("не спрашивать подтверждение", "do not ask to confirm")
-    )
-    p.set_defaults(func=cmd_install)
-
-    p = sub.add_parser(
-        "uninstall",
-        help=t("отключить хуки от Claude Code", "disconnect the hooks from Claude Code"),
-    )
-    p.add_argument("--settings", default=paths.CLAUDE_SETTINGS)
-    p.add_argument("--yes", action="store_true")
-    p.add_argument(
-        "--delete-core-data",
-        action="store_true",
-        help=t("удалить профиль и общую статистику", "delete the profile and the shared stats"),
-    )
-    p.add_argument(
-        "--delete-game-data",
-        action="store_true",
-        help=t("удалить сохранения игры", "delete the game's saves"),
-    )
-    p.set_defaults(func=cmd_uninstall)
-
-    p = sub.add_parser("check", help=t("быстрая самопроверка", "quick self-check"))
-    p.add_argument("--settings", default=paths.CLAUDE_SETTINGS)
-    p.set_defaults(func=cmd_check)
+    for command, handler in (
+        ("install", cmd_install),
+        ("uninstall", cmd_uninstall),
+        ("check", cmd_check),
+    ):
+        p = sub.add_parser(command)
+        p.add_argument(
+            "provider",
+            choices=(*providers.NAMES, "both"),
+            nargs="?" if command == "check" else None,
+            default="claude",
+        )
+        p.add_argument(
+            "--settings",
+            default=argparse.SUPPRESS,
+            help=t("Копия настроек агента", "Agent settings copy"),
+        )
+        if command != "check":
+            p.add_argument(
+                "--yes",
+                action="store_true",
+                help=t("не спрашивать подтверждение", "do not ask to confirm"),
+            )
+        if command == "uninstall":
+            p.add_argument(
+                "--delete-core-data",
+                action="store_true",
+                help=t("удалить профиль и общую статистику", "delete the profile and shared stats"),
+            )
+            p.add_argument(
+                "--delete-game-data",
+                action="store_true",
+                help=t("удалить сохранения игры", "delete the game's saves"),
+            )
+        p.set_defaults(func=handler)
 
     p = sub.add_parser("sessions", help=t("последние сессии", "recent sessions"))
     p.add_argument("--limit", type=int, default=20)
@@ -295,10 +302,30 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_export)
 
     args = parser.parse_args(argv)
+    if args.settings == "":
+        parser.error(t("Пустой путь к настройкам", "Empty settings path"))
     try:
-        code: int = args.func(args)  # one of the cmd_* functions above
+        if args.command in ("install", "uninstall", "check"):
+            names = providers.NAMES if args.provider == "both" else (args.provider,)
+            claude = args.settings or paths.CLAUDE_SETTINGS
+            codex = (
+                providers.codex_path(claude)
+                if args.provider == "both"
+                else args.settings or paths.CODEX_HOOKS
+            )
+            if len(names) == 2 and os.path.realpath(claude) == os.path.realpath(codex):
+                parser.error(t("Нужны разные файлы", "Use separate settings files"))
+            code: int = 0
+            for name in names:
+                print("Codex" if name == "codex" else "Claude Code")
+                args.settings = codex if name == "codex" else claude
+                args.target = providers.Provider(name, args.settings)
+                args.last = name == names[-1]
+                code |= args.func(args)
+            return code
+        code = args.func(args)
         return code
-    except (claude_settings.SettingsError, ValueError) as e:
+    except (claude_settings.SettingsError, ValueError, OSError) as e:
         print(t(f"Ошибка: {e}", f"Error: {e}"), file=sys.stderr)
         return 1
 
