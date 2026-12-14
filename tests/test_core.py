@@ -115,6 +115,27 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(self.seen[-1]["source"], "button")
         self.assertEqual(self.core.paused_sessions(), {})
 
+    def test_resume_grants_a_new_silence_interval(self):
+        self.working_session()
+        self.clock.now += 100
+        self.core.check_silence()
+        self.core.resume(SID)
+        self.clock.now += 89
+        self.core.check_silence()
+        self.assertEqual(self.core.session_status(SID), "working")
+        self.clock.now += 2
+        self.core.check_silence()
+        self.assertEqual(self.core.session_status(SID), "silent")
+
+    def test_late_end_button_does_not_stop_resumed_work(self):
+        self.working_session()
+        self.clock.now += 100
+        self.core.check_silence()
+        self.feed(post("Read", "t1", {}, {}))
+        self.core.end_match(SID)
+        self.assertEqual(self.core.session_status(SID), "working")
+        self.assertNotIn("stop", self.kinds())
+
     def test_end_match_button(self):
         self.working_session()
         self.clock.now += 91

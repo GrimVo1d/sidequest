@@ -14,10 +14,10 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal
 
 from . import avatar, claude_settings, i18n, paths, providers, replay, selfcheck
-from .core import Core
+from .core import Core, LiveSession
 from .db import DEFAULT_SETTINGS, Row
 from .i18n import t
 from .normalizer import Event
@@ -33,13 +33,6 @@ GHOST_MAX_EVENTS = 20000
 # A JSON object a bridge call returns to the page. Arguments that come from the page are
 # typed Any: they are whatever the page sent.
 Reply = dict[str, Any]
-
-
-class LiveSession(TypedDict):
-    session: str
-    project: str | None
-    status: str
-    provider: str
 
 
 def _file_url(path: str) -> str:
@@ -99,15 +92,8 @@ class Bridge:
 
     def status(self) -> Reply:
         core = self._core
-        paused = [
-            {
-                "session": s,
-                "reason": reason,
-                "provider": core.provider(s),
-                "project": self._project(s),
-            }
-            for s, reason in core.paused_sessions().items()
-        ]
+        sessions = core.session_snapshot()
+        control = core.control
         connected = {name: self._provider(name).connected() for name in providers.NAMES}
         checks = [r for name in providers.NAMES if connected[name] for r in self._checks[name]]
         return {
@@ -124,14 +110,14 @@ class Bridge:
             "checks": [r.as_dict() for r in checks],
             "waiting_first_event": not self._first_event_seen,
             "control": {
-                "active": core.control is not None,
-                "version": core.control.version if core.control else None,
+                "active": control is not None,
+                "version": control.version if control else None,
                 "report": core.control_report,
             },
             "unknown_events": dict(core.normalizer.unknown_events),
             "unknown_tools": dict(core.normalizer.unknown_tools),
-            "paused": paused,
-            "sessions": self._live_sessions(),
+            "paused": sessions.paused,
+            "sessions": sessions.live,
             "replaying": core.replaying,
             "tainted": self._tainted,
         }
@@ -139,22 +125,6 @@ class Bridge:
     def _provider(self, name: str) -> providers.Provider:
         path = providers.codex_path(self._settings_path) if name == "codex" else self._settings_path
         return providers.Provider(name, path)
-
-    def _project(self, session: str) -> str | None:
-        state = self._core.normalizer.sessions.get(session)
-        return state.project if state else None
-
-    def _live_sessions(self) -> list[LiveSession]:
-        core = self._core
-        return [
-            {
-                "session": sid,
-                "provider": core.provider(sid),
-                "project": state.project,
-                "status": core.session_status(sid),
-            }
-            for sid, state in list(core.normalizer.sessions.items())
-        ]
 
     def _indicator(self, checks: list[selfcheck.Result]) -> str:
         if not checks:
@@ -194,10 +164,12 @@ class Bridge:
     # --- pause buttons ----------------------------------------------------------
 
     def resume(self, session: Any = None) -> None:
-        self._core.resume(session)
+        if session is None or isinstance(session, str):
+            self._core.resume(session)
 
     def end_match(self, session: Any) -> None:
-        self._core.end_match(session)
+        if isinstance(session, str):
+            self._core.end_match(session)
 
     def quit(self) -> None:
         # Closing the window ends everything: "closing" cleans up as for the close button.
@@ -212,18 +184,17 @@ class Bridge:
 
     def install_apply(self, provider: str = "claude") -> Reply:
         target = self._provider(provider)
-        os.chmod(target.script, 0o755)
         return self._apply(target, target.install, installing=True)
 
     def uninstall_preview(self, provider: str = "claude") -> Reply:
         target = self._provider(provider)
-        return self._preview(target, target.settings.plan_uninstall)
+        return self._preview(target, target.uninstall)
 
     def uninstall_apply(
         self, delete_core: Any = False, delete_game: Any = False, provider: str = "claude"
     ) -> Reply:
         target = self._provider(provider)
-        result = self._apply(target, target.settings.plan_uninstall)
+        result = self._apply(target, target.uninstall)
         if not result["ok"]:
             return result
         if delete_core is True:
@@ -232,8 +203,12 @@ class Bridge:
             paths.delete_game_data(paths.GAME_DATA_DIR)
         return result
 
+    def _validate_settings(self) -> None:
+        providers.validate_pair(self._settings_path, providers.codex_path(self._settings_path))
+
     def _preview(self, target: providers.Provider, planner: claude_settings.Planner) -> Reply:
         try:
+            self._validate_settings()
             settings, _ = claude_settings.read_settings(target.path)
             _, changes = planner(settings)
         except (claude_settings.SettingsError, OSError) as e:
@@ -249,6 +224,9 @@ class Bridge:
         self, target: providers.Provider, planner: claude_settings.Planner, installing: bool = False
     ) -> Reply:
         try:
+            self._validate_settings()
+            if installing:
+                os.chmod(target.script, 0o755)
             changes, backup = claude_settings.apply(target.path, planner, lambda _changes: True)
         except (claude_settings.SettingsError, OSError) as e:
             return {"ok": False, "error": str(e)}
@@ -380,7 +358,7 @@ class Bridge:
     def live_sessions(self) -> list[LiveSession]:
         """Sessions open right now with their status, so a new match can pick up an agent
         that is already at work instead of waiting for its next event."""
-        return self._live_sessions()
+        return self._core.session_snapshot().live
 
     def session_events(self, session: Any) -> list[Event]:
         """One past session's events, already normalized, with "t" in seconds from its start."""

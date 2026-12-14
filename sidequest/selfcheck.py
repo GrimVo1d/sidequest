@@ -127,7 +127,7 @@ def check_codex_hooks(settings_path: str, emit_path: str, expected_hash: str | N
 def check_hooks(settings_path: str, emit_path: str, expected_hash: str | None) -> Result:
     try:
         settings, raw = claude_settings.read_settings(settings_path)
-    except claude_settings.SettingsError as e:
+    except (claude_settings.SettingsError, OSError) as e:
         return Result(
             t("Хуки", "Hooks"),
             False,

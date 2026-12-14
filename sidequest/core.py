@@ -8,7 +8,8 @@ import os
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, TypedDict
 
 from . import codex_events, paths, selfcheck
 from .db import Store
@@ -22,6 +23,26 @@ SILENCE_TICK = 1.0
 WORK_KINDS = frozenset(
     {"prompt", "tool", "tool_error", "blocked", "waiting", "subagent_start", "compact"}
 )
+
+
+class SessionInfo(TypedDict):
+    session: str
+    project: str | None
+    provider: str
+
+
+class LiveSession(SessionInfo):
+    status: str
+
+
+class PausedSession(SessionInfo):
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionSnapshot:
+    live: list[LiveSession]
+    paused: list[PausedSession]
 
 
 class Core:
@@ -59,8 +80,8 @@ class Core:
 
     def start(self) -> None:
         paths.ensure_data_dir()
-        self.receiver.start()
         try:
+            self.receiver.start()
             self.codex_receiver.start()
         except Exception:
             self.receiver.stop()
@@ -112,36 +133,8 @@ class Core:
                     if not report:
                         self.store.set_meta("verified_version", self.control.version)
                     self.control = None
-            # Notifications are Claude Code calling the user, not the agent doing work.
-            # Keyed like the game events (a cut id): the pause on silence must find it, and
-            # an id of megabytes is not kept.
-            if isinstance(payload, dict) and payload.get("hook_event_name") != "Notification":
-                session = session_key(payload.get("session_id"))
-            else:
-                session = None
-            if session is not None:
-                if (
-                    provider == "codex"
-                    and isinstance(payload, dict)
-                    and payload.get("hook_event_name")
-                    in ("SidequestHeartbeat", "SidequestInterrupt")
-                    and session not in self.normalizer.sessions
-                ):
-                    return
-                self._providers[session] = provider
-                self._last_activity[session] = ts
-                if isinstance(payload, dict) and provider == "codex":
-                    name = payload.get("hook_event_name")
-                    if name == "SidequestInterrupt":
-                        if session in self._working:
-                            self.publish(self._core_event(session, "silent"))
-                        return
-                    if name == "SidequestHeartbeat":
-                        if self._paused.get(session) == "silent":
-                            self.publish(self._core_event(session, "resumed", source="activity"))
-                        return
-                if self._paused.get(session) == "silent":
-                    self.publish(self._core_event(session, "resumed", source="activity"))
+            if isinstance(payload, dict) and self._record_activity(payload, ts, provider):
+                return
             try:
                 events = self.normalizer.process(payload, ts)
             except BAD_INPUT:
@@ -151,6 +144,26 @@ class Core:
                 self.publish(event)
                 if event["kind"] == "session_end":
                     self._providers.pop(event["session"], None)
+
+    def _record_activity(self, payload: Event, ts: float, provider: str) -> bool:
+        """Update the silence clock. Return True for timing-only signals."""
+        name = payload.get("hook_event_name")
+        session = session_key(payload.get("session_id"))
+        if not session or not isinstance(name, str) or not name or name == "Notification":
+            return False
+        timing = provider == "codex" and name in ("SidequestHeartbeat", "SidequestInterrupt")
+        if timing and session not in self.normalizer.sessions:
+            return True
+
+        self._providers[session] = provider
+        self._last_activity[session] = ts
+        if timing and name == "SidequestInterrupt":
+            if session in self._working and session not in self._paused:
+                self.publish(self._core_event(session, "silent", source="interrupt"))
+            return True
+        if self._paused.get(session) == "silent":
+            self.publish(self._core_event(session, "resumed", source="activity"))
+        return timing
 
     def publish(self, event: Event) -> None:
         """Store a game event, update pause state and hand it to the listeners."""
@@ -204,22 +217,47 @@ class Core:
         threshold = self.store.get_setting("silence_pause_seconds")
         now = self.clock()
         with self._lock:
-            silent = [
-                s
-                for s in self._working
-                if s not in self._paused and now - self._last_activity.get(s, now) > threshold
-            ]
-        for session in silent:
-            self.publish(self._core_event(session, "silent", seconds=threshold))
+            # Listeners may update other sessions while a pause is being delivered.
+            for session in list(self._working):
+                if (
+                    session in self._working
+                    and session not in self._paused
+                    and now - self._last_activity.get(session, now) > threshold
+                ):
+                    self.publish(self._core_event(session, "silent", seconds=threshold))
 
     # --- pause buttons ----------------------------------------------------------
+
+    def session_snapshot(self) -> SessionSnapshot:
+        """Read both lists under one lock so the UI can decide whether to pause."""
+        with self._lock:
+            sessions = self.normalizer.sessions
+            live: list[LiveSession] = [
+                {
+                    "session": sid,
+                    "provider": self.provider(sid),
+                    "project": state.project,
+                    "status": self.session_status(sid),
+                }
+                for sid, state in sessions.items()
+            ]
+            paused: list[PausedSession] = [
+                {
+                    "session": sid,
+                    "provider": self.provider(sid),
+                    "project": sessions[sid].project if sid in sessions else None,
+                    "reason": reason,
+                }
+                for sid, reason in self._paused.items()
+            ]
+            return SessionSnapshot(live, paused)
 
     def paused_sessions(self) -> dict[str, str]:
         with self._lock:
             return dict(self._paused)
 
     def session_status(self, session: str) -> str:
-        """ "waiting" / "silent" / "working" / "idle" for the sessions on the Claude Code screen."""
+        """ "waiting" / "silent" / "working" / "idle" for the sessions on the Agents screen."""
         with self._lock:
             if session in self._paused:
                 return self._paused[session]
@@ -228,12 +266,15 @@ class Core:
     def resume(self, session: str | None = None) -> None:
         """«Продолжить»: lift the pause for one session or for all of them."""
         with self._lock:
-            sessions = [session] if session else list(self._paused)
-        for s in sessions:
-            if s in self._paused:
-                event = self._core_event(s, "resumed", source="button")
-                if s in self._replay_sessions:
-                    event["replay"] = True  # never stored, like the pause itself
+            sessions = [session] if session is not None else list(self._paused)
+            for sid in sessions:
+                if sid not in self._paused:
+                    continue
+                event = self._core_event(sid, "resumed", source="button")
+                if sid in self._replay_sessions:
+                    event["replay"] = True
+                else:
+                    self._last_activity[sid] = event["ts"]
                 self.publish(event)
 
     def clear_replay_pauses(self) -> None:
@@ -246,15 +287,17 @@ class Core:
     def end_match(self, session: str) -> None:
         """«Завершить матч» for a silent session: treat it as a finished task."""
         with self._lock:
-            self._working.discard(session)
+            # A delayed button click must not end a task that is already working again.
+            if self._paused.get(session) != "silent":
+                return
             replayed = session in self._replay_sessions
-        for event in (
-            self._core_event(session, "resumed", source="button"),
-            self._core_event(session, "stop", ok=True, background=0, final=True, manual=True),
-        ):
-            if replayed:
-                event["replay"] = True
-            self.publish(event)
+            for event in (
+                self._core_event(session, "resumed", source="button"),
+                self._core_event(session, "stop", ok=True, background=0, final=True, manual=True),
+            ):
+                if replayed:
+                    event["replay"] = True
+                self.publish(event)
 
     def _core_event(self, session: str, kind: str, **fields: Any) -> Event:
         project = None

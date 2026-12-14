@@ -71,7 +71,9 @@ function describe(e) {
     }
     case "blocked": return `${t("запрет", "blocked")} · ${e.tool || "?"} · ${pair(BLOCK_REASONS, e.reason)}`;
     case "waiting": return `${t("ждёт ответа", "waiting for an answer")} · ${e.tool || ""}`;
-    case "silent": return t(`агент молчит ${e.seconds} сек`, `agent silent for ${e.seconds} sec`);
+    case "silent":
+      if (e.source === "interrupt") return t("работа агента прервана", "agent interrupted");
+      return t(`агент молчит ${e.seconds} сек`, `agent silent for ${e.seconds} sec`);
     case "resumed": return e.source === "button" ? t("продолжено кнопкой", "resumed with the button")
       : t("продолжил", "resumed");
     case "compact": return e.phase === "start" ? "compaction…" : t("compaction закончен", "compaction done");

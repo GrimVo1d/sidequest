@@ -70,6 +70,25 @@ class CodexTest(unittest.TestCase):
         send(raw("PreModelRequest"), 1001)
         self.assertEqual([e["kind"] for e in self.bridge.drain()], ["silent", "resumed"])
 
+    def test_interrupt_cannot_override_a_permission_wait(self):
+        send = self.core.on_codex_payload
+        send(raw("PermissionRequest", tool_name="Bash"), 1)
+        self.bridge.drain()
+        send(raw("Interrupt"), 2)
+        send(raw("PostModelRequest"), 3)
+        status = self.bridge.status()
+        self.assertEqual(status["sessions"][0]["status"], "waiting")
+        self.assertEqual(status["paused"][0]["reason"], "waiting")
+        self.assertEqual(self.bridge.drain(), [])
+
+    def test_repeated_interrupt_creates_one_journal_entry(self):
+        send = self.core.on_codex_payload
+        send(raw("UserPromptSubmit"), 1)
+        self.bridge.drain()
+        send(raw("Interrupt"), 2)
+        send(raw("Interrupt"), 3)
+        self.assertEqual([event["source"] for event in self.bridge.drain()], ["interrupt"])
+
     def test_agent_buttons(self):
         with (
             mock.patch.object(paths, "BACKUPS_DIR", str(self.root / "backups")),
@@ -124,6 +143,28 @@ class CodexTest(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 main(["install", "codex", "--settings", "", "--yes"])
             self.assertFalse(real.exists())
+
+    def test_copy_cannot_follow_a_sibling_link_to_live_hooks(self):
+        copy = self.root / "settings.json"
+        live = self.root / "live.json"
+        live.write_text("{}")
+        (self.root / "hooks.json").symlink_to(live)
+        with (
+            mock.patch.object(paths, "CODEX_HOOKS", str(live)),
+            mock.patch.object(paths, "BACKUPS_DIR", str(self.root / "backups")),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(["install", "both", "--settings", str(copy), "--yes"]), 1)
+            link = str(self.root / "hooks.json")
+            self.assertEqual(main(["install", "codex", "--settings", link, "--yes"]), 1)
+            self.assertEqual(main(["install", "claude", "--settings", str(live), "--yes"]), 1)
+            self.assertFalse(self.bridge.install_preview("codex")["ok"])
+            self.assertFalse(self.bridge.install_apply("codex")["ok"])
+            self.assertFalse(self.bridge.uninstall_apply(provider="codex")["ok"])
+        self.assertFalse(copy.exists())
+        self.assertEqual(live.read_text(), "{}")
+        self.assertFalse((self.root / "backups").exists())
 
     def test_requires_explicit_provider(self):
         for command in ("install", "uninstall"):

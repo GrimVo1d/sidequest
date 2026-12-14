@@ -135,6 +135,9 @@ class InstallCommandTest(unittest.TestCase):
 class CheckCommandTest(unittest.TestCase):
     """The hook's stored hash: the real install is held to it, a settings copy is not."""
 
+    def setUp(self):
+        self.enterContext(mock.patch.object(cli.paths, "ensure_data_dir"))
+
     def check(self, real):
         root = temp_dir(self)
         settings = os.path.join(root, "settings.json")
@@ -159,6 +162,16 @@ class CheckCommandTest(unittest.TestCase):
         return next(
             line for line in out.getvalue().splitlines() if "Hooks" in line or "Хуки" in line
         )
+
+    def test_check_copy_leaves_the_real_database_alone(self):
+        copy = os.path.join(temp_dir(self), "hooks.json")
+        with (
+            mock.patch.object(cli, "_open_store", side_effect=AssertionError("opened real DB")),
+            mock.patch.object(cli, "Receiver") as receiver,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            receiver.return_value.start.side_effect = cli.AlreadyRunningError("running")
+            self.assertEqual(cli.main(["check", "codex", "--settings", copy]), 1)
 
     def test_a_copy_is_not_held_to_the_real_install_hash(self):
         hooks = self.check(real=False)
