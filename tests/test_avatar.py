@@ -6,9 +6,8 @@ import unittest
 
 from sidequest import avatar, paths
 
-from .helpers import temp_dir
+from .helpers import JSC, temp_dir
 
-JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
 HARNESS = os.path.join(os.path.dirname(__file__), "avatar_harness.js")
 
 

@@ -7,7 +7,7 @@ import unittest
 
 from sidequest import paths
 
-from .test_avatar import JSC
+from .helpers import JSC
 
 HARNESS = os.path.join(os.path.dirname(__file__), "gamepad_harness.js")
 STILL = {"x": 0, "y": 0}

@@ -9,7 +9,7 @@ import unittest
 
 from sidequest import paths
 
-from .test_avatar import JSC
+from .helpers import JSC
 
 HARNESS = os.path.join(os.path.dirname(__file__), "pixelfont_harness.js")
 P = 128  # font units in one pixel of a glyph

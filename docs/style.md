@@ -49,8 +49,21 @@ owner). The project's hard rules (privacy, no network, the hook; see "Privacy an
 - Run before every commit:
 
   ```sh
-  .venv/bin/ruff format . && .venv/bin/ruff check . && .venv/bin/mypy && python3 -m unittest
+  .venv/bin/ruff format --check . && .venv/bin/ruff check . && .venv/bin/mypy
+  git diff --cached --check
+  dev/check_docker.sh
   ```
+
+  Stage the intended changes first. Run the checks again after any fixes. The Docker
+  command tests the Git index in an ephemeral container with no network or host mounts.
+  It fails on skipped tests. To build the local image once, run
+  `docker build -t sidequest-linux - < dev/Dockerfile.tests`. To verify a specific
+  commit, use `dev/check_docker.sh HEAD`. JavaScript tests use the JavaScriptCore
+  shell or the GTK bindings and typed array Base64 support in the test image.
+
+  Add regression tests for behavior changes. Review the complete diff after the
+  development block. Resolve correctness, privacy and data-loss issues before commit.
+  Check player-visible changes in both languages. Report any missing coverage.
 
   Dev tools are in `requirements-dev.txt` (they are not needed to play). There is no CI on
   purpose (decided 2026-10-14): the checks run locally.

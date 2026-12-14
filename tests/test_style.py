@@ -11,7 +11,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-JS_GLOBS = ["game/*.js"]
+JS_GLOBS = ["game/*.js", "dev/jsc_gtk.js"]
 PY_GLOBS = ["sidequest/*.py", "tests/*.py", "dev/*.py", "dev/webkit/*.py"]
 
 MAX_LINES = 1000

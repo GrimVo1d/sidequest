@@ -99,9 +99,11 @@ Other commands: `check codex`, `check claude`, `check both` (the self-check in t
 ```sh
 .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m sidequest --dev     # the window with the developer panel
-python3 -m unittest                     # all tests; pywebview is not needed
+python3 -m unittest                     # JS tests need JavaScriptCore or they may skip
 .venv/bin/ruff format . && .venv/bin/ruff check . && .venv/bin/mypy
 ```
+
+For a full run in Docker, see the [development checks](docs/style.md#tools).
 
 - `sidequest/` is the Python core: the window, the socket receiver, the normalizer,
   the database (sqlite) and the self-check.

@@ -1,0 +1,7 @@
+# Test only. The game and the player's data never enter the image.
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-gi gir1.2-javascriptcoregtk-4.1 netcat-openbsd \
+    && rm -rf /var/lib/apt/lists/*
+USER nobody
+WORKDIR /tmp

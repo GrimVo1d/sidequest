@@ -1,10 +1,18 @@
 """Test helpers: temp folders inside the project and stage-0 shaped payloads."""
 
+import importlib.util
 import os
 import shutil
 import tempfile
 
 from sidequest import paths
+
+JSC = (
+    shutil.which("jsc")
+    or "/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc"
+)
+if not os.path.exists(JSC) and importlib.util.find_spec("gi"):
+    JSC = os.path.join(paths.PROJECT_DIR, "dev", "jsc_gtk.py")
 
 TMP_ROOT = os.path.join(paths.PROJECT_DIR, ".tmp")
 

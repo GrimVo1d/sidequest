@@ -153,17 +153,10 @@ def check_privacy(base: str | None, span: str, tip: str) -> list[str]:
     return sorted(set(problems))
 
 
-def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, *args], cwd=ROOT, capture_output=True, text=True)
-
-
 def check_build() -> list[str]:
-    problems = []
-    tests = run("-m", "unittest", "-q")
-    if tests.returncode:
-        tail = tests.stderr.strip().splitlines()[-1:] or ["?"]
-        problems.append(f"the tests fail: {tail[0]}")
-    return problems
+    # Test the same committed tree as the privacy scan, even with local edits.
+    tests = subprocess.run(["dev/check_docker.sh", "main"], cwd=ROOT)
+    return ["Docker tests failed or were skipped"] if tests.returncode else []
 
 
 def main(argv: list[str]) -> int:
